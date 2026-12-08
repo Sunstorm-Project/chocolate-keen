@@ -1,0 +1,403 @@
+--- a/build/common_rules.mk
++++ b/build/common_rules.mk
+@@ -91,3 +91,5 @@
+ 	$(CXX) -c $(INTCXXFLAGS) $(CXXFLAGS) $< -o $@
+ $(OBJ)/%.o: $(SRC)/%.c
+ 	$(CXX) -c $(INTCXXFLAGS) $(CXXFLAGS) $< -o $@
++
++$(OBJ)/render_gfx.o: $(SRC)/render/tcx_index8.h
+--- a/src/engine/engine_io.c
++++ b/src/engine/engine_io.c
+@@ -108,8 +108,12 @@
+         memset((uint8_t *)ptr + 2 * actualCount, 0, 2 * (count - actualCount));
+     }
+ #if SDL_BYTEORDER == SDL_BIG_ENDIAN
+-    for (size_t loopVar = 0; loopVar < actualCount; loopVar++, ((uint16_t *)ptr)++)
+-        *(uint16_t *)ptr = SDL_Swap16(*(uint16_t *)ptr);
++    for (size_t loopVar = 0; loopVar < actualCount; loopVar++) {
++        uint16_t value;
++        memcpy(&value, (uint8_t *)ptr + loopVar * 2, 2);
++        value = SDL_Swap16(value);
++        memcpy((uint8_t *)ptr + loopVar * 2, &value, 2);
++    }
+ #endif
+     return actualCount;
+ }
+@@ -120,8 +124,12 @@
+         memset((uint8_t *)ptr + 4 * actualCount, 0, 4 * (count - actualCount));
+     }
+ #if SDL_BYTEORDER == SDL_BIG_ENDIAN
+-    for (size_t loopVar = 0; loopVar < actualCount; loopVar++, ((uint32_t *)ptr)++)
+-        *(uint32_t *)ptr = SDL_Swap32(*(uint32_t *)ptr);
++    for (size_t loopVar = 0; loopVar < actualCount; loopVar++) {
++        uint32_t value;
++        memcpy(&value, (uint8_t *)ptr + loopVar * 4, 4);
++        value = SDL_Swap32(value);
++        memcpy((uint8_t *)ptr + loopVar * 4, &value, 4);
++    }
+ #endif
+     return actualCount;
+ }
+@@ -136,8 +144,9 @@
+ #else
+     uint16_t val;
+     size_t actualCount = 0;
+-    for (size_t loopVar = 0; loopVar < count; loopVar++, ((uint16_t *)ptr)++) {
+-        val = SDL_Swap16(*(uint16_t *)ptr);
++    for (size_t loopVar = 0; loopVar < count; loopVar++) {
++        memcpy(&val, (uint8_t *)ptr + loopVar * 2, 2);
++        val = SDL_Swap16(val);
+         actualCount += fwrite(&val, 2, 1, stream);
+     }
+     return actualCount;
+@@ -150,8 +159,9 @@
+ #else
+     uint32_t val;
+     size_t actualCount = 0;
+-    for (size_t loopVar = 0; loopVar < count; loopVar++, ((uint32_t *)ptr)++) {
+-        val = SDL_Swap32(*(uint32_t *)ptr);
++    for (size_t loopVar = 0; loopVar < count; loopVar++) {
++        memcpy(&val, (uint8_t *)ptr + loopVar * 4, 4);
++        val = SDL_Swap32(val);
+         actualCount += fwrite(&val, 4, 1, stream);
+     }
+     return actualCount;
+--- a/src/engine/engine_loader.c
++++ b/src/engine/engine_loader.c
+@@ -195,7 +195,12 @@
+     uint32_t headerSize;
+     if (len == keen_version_info[gameVer].exeSize.compressed) {
+         BYTE *uncompressedExeData;
+-        Cunlzexe_decompress(wholeExeData, &uncompressedExeData);
++        if (!Cunlzexe_decompress(wholeExeData, &uncompressedExeData)) {
++            Cunlzexe_free(&uncompressedExeData);
++            free(wholeExeData);
++            CVort_engine_cross_logMessage(CVORT_LOG_MSG_ERROR, "Invalid compressed EXE image.\n");
++            return false;
++        }
+         headerSize = Cunlzexe_getHeaderSize();
+         *pExeImageBuffer = (uint8_t *)malloc(Cunlzexe_getUncompressedExeSize() - headerSize);
+         if (!(*pExeImageBuffer)) {
+@@ -206,7 +211,7 @@
+         memcpy(*pExeImageBuffer, uncompressedExeData + headerSize, Cunlzexe_getUncompressedExeSize() - headerSize);
+         Cunlzexe_free(&uncompressedExeData);
+     } else { // Non-compressed-size path: treat as uncompressed MZ image.
+-        headerSize = 16 * (wholeExeData[8] + 16 * wholeExeData[9]);
++        headerSize = 16 * (wholeExeData[8] + 256 * wholeExeData[9]);
+         *pExeImageBuffer = (uint8_t *)malloc(len - headerSize);
+         if (!(*pExeImageBuffer)) {
+             free(wholeExeData);
+--- a/src/episodes/episode1_engine.c
++++ b/src/episodes/episode1_engine.c
+@@ -2,6 +2,8 @@
+ 
+ #include "core/globals.h"
+ #include "episodes/episode1.h"
++#include <string.h>
++static int32_t ck_read_le32(const uint8_t *p){uint32_t v;memcpy(&v,p,4);return (int32_t)SDL_SwapLE32(v);}
+ 
+ void CVort1_engine_processEXE() {
+     /**********************************************************
+@@ -13,7 +15,9 @@
+     exeFields.rnd_vals = exeImage + CVort1_RND_VALS_OFFSET;
+ 
+     // This is related to the jump table (and actually copied to one)
+-    exeFields.fibs_17 = (uint16_t *)(exeImage + CVort1_FIBS17_OFFSET);
++    static uint16_t aligned_fibs[17];
++    memcpy(aligned_fibs, exeImage + CVort1_FIBS17_OFFSET, sizeof(aligned_fibs));
++    exeFields.fibs_17 = aligned_fibs;
+ 
+ #if SDL_BYTEORDER == SDL_BIG_ENDIAN
+     //Swap on Big-Endians platforms
+@@ -21,7 +25,9 @@
+         exeFields.fibs_17[loopVar] = SDL_Swap16(exeFields.fibs_17[loopVar]);
+     }
+ #endif
+-    exeFields.points_tbl = (int16_t *)(exeImage + CVort1_POINTS_TABLE_OFFSET);
++    static int16_t aligned_points[5];
++    memcpy(aligned_points, exeImage + CVort1_POINTS_TABLE_OFFSET, sizeof(aligned_points));
++    exeFields.points_tbl = aligned_points;
+ #if SDL_BYTEORDER == SDL_BIG_ENDIAN
+     for (loopVar = 0; loopVar < 5; loopVar++) {
+         exeFields.points_tbl[loopVar] = SDL_Swap16(exeFields.points_tbl[loopVar]);
+@@ -39,8 +45,11 @@
+ 
+     exeFields.endScreen = exeImage + CVort1_ANSI_QUIT_SCREEN_OFFSET;
+ 
+-    exeFieldsEp1.ordering_sprites_x = (uint32_t *)(exeImage + 0x1615E);
+-    exeFieldsEp1.ordering_sprites_y = (uint32_t *)(exeImage + 0x16156);
++    static uint32_t ordering_x[2], ordering_y[2];
++    memcpy(ordering_x, exeImage + 0x1615E, sizeof(ordering_x));
++    memcpy(ordering_y, exeImage + 0x16156, sizeof(ordering_y));
++    exeFieldsEp1.ordering_sprites_x = ordering_x;
++    exeFieldsEp1.ordering_sprites_y = ordering_y;
+     exeFieldsEp1.ordering_sprites_frames = (uint16_t *)(exeImage + 0x16152);
+ #if SDL_BYTEORDER == SDL_BIG_ENDIAN
+     // We must byte swap...
+@@ -57,13 +66,13 @@
+     exeFieldsEp1.win3 = (int16_t *)(exeImage + 0x15A66);
+ #if SDL_BYTEORDER == SDL_BIG_ENDIAN
+     // Byte-swap everything
+-    for (loopVar = 0; loopVar < 30) {
++    for (loopVar = 0; loopVar < 30; loopVar++) {
+         exeFieldsEp1.win1[loopVar] = SDL_Swap16(exeFieldsEp1.win1[loopVar]);
+     }
+-    for (loopVar = 0; loopVar < 86) {
++    for (loopVar = 0; loopVar < 86; loopVar++) {
+         exeFieldsEp1.win2[loopVar] = SDL_Swap16(exeFieldsEp1.win2[loopVar]);
+     }
+-    for (loopVar = 0; loopVar < 80) {
++    for (loopVar = 0; loopVar < 80; loopVar++) {
+         exeFieldsEp1.win3[loopVar] = SDL_Swap16(exeFieldsEp1.win3[loopVar]);
+     }
+ #endif
+@@ -110,15 +119,15 @@
+     // A struct (or an array of structs) is better copied manually, rather
+     // than have a pointer to a struct in the EXE, due to various ways the
+     // compiler may actually align a struct in memory.
+-    teleporters[0].destX = SDL_SwapLE32(*(int32_t *)(exeImage + 0x158DE));
+-    teleporters[0].destY = SDL_SwapLE32(*(int32_t *)(exeImage + 0x158E2));
++    teleporters[0].destX = ck_read_le32(exeImage + 0x158DE);
++    teleporters[0].destY = ck_read_le32(exeImage + 0x158E2);
+     teleporters[0].isOnSnow = SDL_SwapLE16(*(int16_t *)(exeImage + 0x158E6));
+-    teleporters[1].destX = SDL_SwapLE32(*(int32_t *)(exeImage + 0x158E8));
+-    teleporters[1].destY = SDL_SwapLE32(*(int32_t *)(exeImage + 0x158EC));
++    teleporters[1].destX = ck_read_le32(exeImage + 0x158E8);
++    teleporters[1].destY = ck_read_le32(exeImage + 0x158EC);
+     teleporters[1].isOnSnow = SDL_SwapLE16(*(int16_t *)(exeImage + 0x158F0));
+     // Secret map telepoter
+-    teleporters[2].destX = SDL_SwapLE32(*(int32_t *)(exeImage + 0x158F2));
+-    teleporters[2].destY = SDL_SwapLE32(*(int32_t *)(exeImage + 0x158F6));
++    teleporters[2].destX = ck_read_le32(exeImage + 0x158F2);
++    teleporters[2].destY = ck_read_le32(exeImage + 0x158F6);
+     teleporters[2].isOnSnow = SDL_SwapLE16(*(int16_t *)(exeImage + 0x158FA));
+ 
+     // NOTE? These are apparently not done on vanilla Keen directly,
+--- a/src/episodes/episode2_engine.c
++++ b/src/episodes/episode2_engine.c
+@@ -2,6 +2,7 @@
+ 
+ #include "core/globals.h"
+ #include "episodes/episode2.h"
++#include <string.h>
+ 
+ void CVort2_engine_processEXE() {
+     /**********************************************************
+@@ -13,7 +14,9 @@
+     exeFields.rnd_vals = exeImage + CVort2_RND_VALS_OFFSET;
+ 
+     // This is related to the jump table (and actually copied to one)
+-    exeFields.fibs_17 = (uint16_t *)(exeImage + CVort2_FIBS17_OFFSET);
++    static uint16_t aligned_fibs[17];
++    memcpy(aligned_fibs, exeImage + CVort2_FIBS17_OFFSET, sizeof(aligned_fibs));
++    exeFields.fibs_17 = aligned_fibs;
+ 
+ #if SDL_BYTEORDER == SDL_BIG_ENDIAN
+     //Swap on Big-Endians platforms
+@@ -21,7 +24,9 @@
+         exeFields.fibs_17[loopVar] = SDL_Swap16(exeFields.fibs_17[loopVar]);
+     }
+ #endif
+-    exeFields.points_tbl = (int16_t *)(exeImage + CVort2_POINTS_TABLE_OFFSET);
++    static int16_t aligned_points[5];
++    memcpy(aligned_points, exeImage + CVort2_POINTS_TABLE_OFFSET, sizeof(aligned_points));
++    exeFields.points_tbl = aligned_points;
+ #if SDL_BYTEORDER == SDL_BIG_ENDIAN
+     for (loopVar = 0; loopVar < 5; loopVar++) {
+         exeFields.points_tbl[loopVar] = SDL_Swap16(exeFields.points_tbl[loopVar]);
+--- a/src/episodes/episode3_engine.c
++++ b/src/episodes/episode3_engine.c
+@@ -2,6 +2,7 @@
+ 
+ #include "core/globals.h"
+ #include "episodes/episode3.h"
++#include <string.h>
+ 
+ void CVort3_engine_processEXE() {
+     /**********************************************************
+@@ -13,7 +14,9 @@
+     exeFields.rnd_vals = exeImage + CVort3_RND_VALS_OFFSET;
+ 
+     // This is related to the jump table (and actually copied to one)
+-    exeFields.fibs_17 = (uint16_t *)(exeImage + CVort3_FIBS17_OFFSET);
++    static uint16_t aligned_fibs[17];
++    memcpy(aligned_fibs, exeImage + CVort3_FIBS17_OFFSET, sizeof(aligned_fibs));
++    exeFields.fibs_17 = aligned_fibs;
+ 
+ #if SDL_BYTEORDER == SDL_BIG_ENDIAN
+     //Swap on Big-Endians platforms
+@@ -21,7 +24,9 @@
+         exeFields.fibs_17[loopVar] = SDL_Swap16(exeFields.fibs_17[loopVar]);
+     }
+ #endif
+-    exeFields.points_tbl = (int16_t *)(exeImage + CVort3_POINTS_TABLE_OFFSET);
++    static int16_t aligned_points[5];
++    memcpy(aligned_points, exeImage + CVort3_POINTS_TABLE_OFFSET, sizeof(aligned_points));
++    exeFields.points_tbl = aligned_points;
+ #if SDL_BYTEORDER == SDL_BIG_ENDIAN
+     for (loopVar = 0; loopVar < 5; loopVar++) {
+         exeFields.points_tbl[loopVar] = SDL_Swap16(exeFields.points_tbl[loopVar]);
+@@ -59,7 +64,7 @@
+     TILEINFO_LEdge = (int16_t *) (exeImage + CVort3_TILEINFO_OFFSET) + CVort3_TILENUM * 5;
+ #if SDL_BYTEORDER == SDL_BIG_ENDIAN
+     // Byte swap again...
+-    for (loopVar = 0; loopVar < TILENUM; loopVar++) {
++    for (loopVar = 0; loopVar < CVort3_TILENUM; loopVar++) {
+         TILEINFO_Anim[loopVar] = SDL_Swap16(TILEINFO_Anim[loopVar]);
+         TILEINFO_Type[loopVar] = SDL_Swap16(TILEINFO_Type[loopVar]);
+         TILEINFO_UEdge[loopVar] = SDL_Swap16(TILEINFO_UEdge[loopVar]);
+--- a/src/render/gfx.c
++++ b/src/render/gfx.c
+@@ -9,6 +9,7 @@
+ #include "decompression/imageRLE.h"
+ #include "third_party/cgenius/fileio/lz.h"
+ #include "../rsrc/chocolate-keen_icon.h"
++#include "tcx_index8.h"
+ 
+ #ifdef _CHOCOLATE_KEEN_ENABLE_OPENGL_
+ #ifndef NO_SDL_GLEXT
+@@ -776,6 +777,7 @@
+ 			return; /* Decrease CPU/GPU usage */
+ 		}
+ 	}
++	if(ck_tcx_native()){ck_tcx_present();engine_isFrameReadyToDisplay=false;return;}
+ 	// Draw
+ 	switch (engine_gfx_effective_arguments.outputSystem) {
+ #if SDL_VERSION_ATLEAST(2,0,0)
+@@ -1860,6 +1862,7 @@
+ 		}
+ #endif
+ 		engine_screen.host.bytesPerPixel = engine_screen.sdl.windowSurface->format->BytesPerPixel;
++		if(ck_tcx_native())engine_screen.host.isIndexedColorFormatted=(engine_screen.host.bytesPerPixel==1);
+ 		// Surface-path secondary buffer is intentionally deferred/not allocated here.
+ 		break;
+ 	}
+@@ -2024,6 +2027,7 @@
+ 	{
+ 		uint32_t mappedRGBVal;
+ 		for (colorLoopVar = 0; colorLoopVar < 16; colorLoopVar++) {
++			if(ck_tcx_native()){engine_screen.host.colorTable[colorLoopVar]=colorLoopVar;continue;}
+ 			mappedRGBVal = SDL_MapRGB(engine_screen.sdl.windowSurface->format, engine_egaRGBColorTable[colorLoopVar] >> 16, (engine_egaRGBColorTable[colorLoopVar] >> 8) & 0xFF, engine_egaRGBColorTable[colorLoopVar] & 0xFF);
+ 			switch (engine_screen.host.bytesPerPixel) {
+ 				case 2:
+@@ -2157,6 +2161,7 @@
+ }
+ 
+ void privUpdateDesiredHostWindowDims(void) {
++	if(ck_tcx_native()){engine_screen.host.winWidth=engine_screen.dims.clientRect.w;engine_screen.host.winHeight=engine_screen.dims.clientRect.h;return;}
+ 	/* Aspect-correct the window dimensions if desired;
+ 	 * There is (usually) no need for these bars if it is not
+ 	 * a full screen! Well, unless -forcecutfullscreen is specified.
+@@ -2278,6 +2283,7 @@
+ }
+ 
+ bool CVort_engine_resetWindow(void) {
++	if(ck_tcx_native())ck_tcx_invalidate();
+ 	privDestroyWindowResources();
+ 	privDestroyHostWindow();
+ 
+@@ -2330,6 +2336,7 @@
+ 		engine_gfx_effective_arguments.offScreenRendering = engine_arguments.offScreenRendering;
+ 	}
+ 
++	if(ck_tcx_native()){engine_gfx_effective_arguments.outputSystem=OUTPUTSYS_SURFACE;engine_gfx_effective_arguments.isFullscreen=false;engine_gfx_effective_arguments.vSync=false;engine_gfx_effective_arguments.bilinearInterpolation=false;}
+ 	privUpdateClientWindowDims(); // Maybe the zoom factor should be reset?
+ 	privUpdateDesiredHostWindowDims(); // Resolution, scale type stuff?
+ 	if (!(privCreateHostWindow() && privCreateWindowResources()))
+@@ -3421,6 +3428,7 @@
+ }
+ 
+ void privResetBorderColor(void) {
++	if(ck_tcx_native())return;
+ 	switch (engine_gfx_effective_arguments.outputSystem) {
+ #if SDL_VERSION_ATLEAST(2,0,0)
+ 		case OUTPUTSYS_TEXTURE:
+--- /dev/null
++++ b/src/render/tcx_index8.h
+@@ -0,0 +1,52 @@
++/* Native indexed TCX presentation. Game drawing remains in original EGA bytes. */
++#ifndef CK_TCX_INDEX8_H
++#define CK_TCX_INDEX8_H
++#include <stdlib.h>
++#include <string.h>
++static unsigned ck_tcx_generation;
++static void ck_tcx_invalidate(void){ck_tcx_generation++;}
++static bool ck_tcx_native(void){const char *v=SDL_getenv("SST_KEEN_INDEX8");return v&&v[0]=='1'&&!v[1];}
++static bool ck_tcx_different(const uint8_t *a,const uint8_t *b,int n){
++#if defined(__GNUC__)
++ typedef uint32_t aliasword __attribute__((__may_alias__));
++ if(n==16 && (((size_t)a|(size_t)b)&3)==0){const aliasword *x=__builtin_assume_aligned(a,4),*y=__builtin_assume_aligned(b,4);return ((x[0]^y[0])|(x[1]^y[1])|(x[2]^y[2])|(x[3]^y[3]))!=0;}
++#endif
++ return memcmp(a,b,n)!=0;
++}
++static void ck_tcx_present(void){
++ static uint8_t *previous;static size_t previousSize;static Uint32 windowId;static unsigned seenGeneration;
++ static SDL_Color oldColors[16];static bool haveColors;
++ static Uint32 reportStart,frames,updates;
++ SDL_Surface *screen=SDL_GetWindowSurface(engine_screen.sdl.window);
++ if(!screen||screen->format->BytesPerPixel!=1)return;
++ const int width=screen->w,height=screen->h,stride=engine_screen.dims.clientScanLineLength;
++ const size_t size=(size_t)width*height;
++ Uint32 id=SDL_GetWindowID(engine_screen.sdl.window);
++ bool first=size!=previousSize||id!=windowId||seenGeneration!=ck_tcx_generation;
++ if(first){uint8_t *next=realloc(previous,size);if(!next)return;previous=next;previousSize=size;windowId=id;seenGeneration=ck_tcx_generation;memset(previous,255,size);haveColors=false;}
++ SDL_Color colors[16];for(int i=0;i<16;i++){uint32_t rgb=engine_egaRGBColorTable[engine_screen.client.currParsedPalette[i]&15];colors[i]=(SDL_Color){rgb>>16,rgb>>8,rgb,255};}
++ bool paletteChanged=!haveColors||memcmp(colors,oldColors,sizeof(colors));
++ if(paletteChanged){SDL_SetPaletteColors(screen->format->palette,colors,0,16);memcpy(oldColors,colors,sizeof(colors));haveColors=true;}
++ const uint8_t *source=engine_screen.host.egaMemoryPtr+engine_screen.client.currEgaStartAddr+engine_screen.client.currPanning;
++ SDL_Rect damage[512];int count=0;bool full=false;
++ SDL_LockSurface(screen);
++ for(int y=0;y<height;y+=8){int h=height-y<8?height-y:8,run=-1;
++  for(int x=0;x<=width;x+=16){int w=width-x<16?width-x:16;bool changed=false;
++   if(w>0){for(int r=0;r<h&&!changed;r++)changed=ck_tcx_different(source+(y+r)*stride+x,previous+(size_t)(y+r)*width+x,w);
++    if(changed)for(int r=0;r<h;r++){memcpy(previous+(size_t)(y+r)*width+x,source+(y+r)*stride+x,w);memcpy((uint8_t*)screen->pixels+(y+r)*screen->pitch+x,source+(y+r)*stride+x,w);}}
++   if(changed&&run<0)run=x;
++   if((!changed||x+w==width)&&run>=0){SDL_Rect rect={run,y,(changed?x+w:x)-run,h};bool merged=false;
++    if(!full){for(int i=0;i<count;i++)if(damage[i].x==rect.x&&damage[i].w==rect.w&&damage[i].y+damage[i].h==y){damage[i].h+=h;merged=true;break;}if(!merged){if(count==512)full=true;else damage[count++]=rect;}}
++    run=-1;
++   }
++  }
++ }
++ SDL_UnlockSurface(screen);
++ if(full){damage[0]=(SDL_Rect){0,0,width,height};count=1;}
++ if(paletteChanged&&!count){damage[0]=(SDL_Rect){0,0,1,1};count=1;}
++ if(count){SDL_UpdateWindowSurfaceRects(engine_screen.sdl.window,damage,count);updates++;}
++ static Uint32 captureAt;static unsigned captureNumber;const char *capture=SDL_getenv("SST_KEEN_CAPTURE_PATH");Uint32 captureNow=SDL_GetTicks();if(capture && engine_screen.client.currVidMode==CVORT_VIDEO_MODE_GRAPHICS && captureNow>=captureAt){char path[1024];SDL_snprintf(path,sizeof(path),"%s-%u.bmp",capture,++captureNumber);SDL_SaveBMP(screen,path);captureAt=captureNow+3000;}
++ frames++;Uint32 now=SDL_GetTicks();if(!reportStart)reportStart=now;
++ if(SDL_getenv("SST_KEEN_PROFILE") && now-reportStart>=3000){fprintf(stderr,"chocolate-tcx: %.1f fps, %u changed frames, mode=%d worldmap=%d level=%d\n",frames*1000.0/(now-reportStart),updates,engine_screen.client.currVidMode,g_game.on_world_map,g_game.current_level);reportStart=now;frames=updates=0;}
++}
++#endif
+--- a/src/third_party/cgenius/fileio/compression/Cunlzexe.c
++++ b/src/third_party/cgenius/fileio/compression/Cunlzexe.c
+@@ -209,7 +209,8 @@
+ {
+     long entry;
+ 
+-    memcpy(ihead, data_ptr, sizeof ihead);
++    for (int word = 0; word < 16; ++word)
++        ihead[word] = Cunlzexe_get16bitWord(data_ptr + 2*word);
+     memcpy (ohead, ihead, sizeof ohead);
+     if((ihead [0] != 0x5a4d && ihead [0] != 0x4d5a) ||
+     		ihead [0x0d] != 0 || ihead [0x0c] != 0x1c)
+@@ -235,7 +236,8 @@
+     int i;
+ 
+     fpos=(long)(ihead[0x0b]+ihead[4])<<4;		/* goto CS:0000 */
+-    memcpy(inf, &p_data[fpos],  (sizeof inf[0]) *  0x08);
++    for (int word = 0; word < 8; ++word)
++        inf[word] = Cunlzexe_get16bitWord(p_data + fpos + 2*word);
+     ohead[0x0a]=inf[0];		/* IP */
+     ohead[0x0b]=inf[1];		/* CS */
+     ohead[0x08]=inf[2];		/* SP */
+@@ -437,7 +439,10 @@
+     ohead[1]=((WORD_16BIT)loadsize+(ohead[4]<<4)) & 0x1ff;	/* v0.7 */
+     ohead[2]=(WORD_16BIT)((loadsize+((long)ohead[4]<<4)+0x1ff) >> 9); /* v0.7 */
+ 
+-    memcpy(*outdata, ohead, (sizeof ohead[0])*0x0e );
++    for (int word = 0; word < 14; ++word) {
++        (*outdata)[2*word] = (BYTE)ohead[word];
++        (*outdata)[2*word+1] = (BYTE)(ohead[word] >> 8);
++    }
+ }
+ 
+ /*-------------------------------------------*/

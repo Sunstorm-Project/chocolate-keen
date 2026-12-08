@@ -1,0 +1,33 @@
+#!/bin/ksh
+# Start Chocolate Keen under the shared console guardian.
+set -e
+base=`dirname "$0"`
+base=`cd "$base" && pwd`
+program=${SST_KEEN_BINARY:-$base/chocolate-keen}
+if test ! -e "$program" && test -x "$base/../../bin/chocolate-keen"; then program="$base/../../bin/chocolate-keen"; fi
+if test ! -x "$program"; then echo "Executable unavailable: $program" >&2; exit 1; fi
+unset DISPLAY SPARCFB_VIEWPORT_W SPARCFB_VIEWPORT_H SPARCFB_LINEBYTES || :
+SPARCFB_CONSOLE_QUIET=1; export SPARCFB_CONSOLE_QUIET
+SDL_VIDEODRIVER=sparcfb; export SDL_VIDEODRIVER
+unset SPARCFB_EARLY_MODE || :
+SST_TCX_MIN_800=1; export SST_TCX_MIN_800
+SDL_RENDER_DRIVER=software; export SDL_RENDER_DRIVER
+SPARCFB_INDEX8=1; export SPARCFB_INDEX8
+SST_KEEN_INDEX8=1; export SST_KEEN_INDEX8
+SPARCFB_INDEX8_DIRTY=1; export SPARCFB_INDEX8_DIRTY
+SPARCFB_INDEX8_DIRECT2=${SPARCFB_INDEX8_DIRECT2:-1}; export SPARCFB_INDEX8_DIRECT2
+SPARCFB_INDEX8_BLIT2=${SPARCFB_INDEX8_BLIT2:-1}; export SPARCFB_INDEX8_BLIT2
+SPARCFB_MIN_FRAME_US=0; export SPARCFB_MIN_FRAME_US
+SPARCFB_FPS=${SST_KEEN_PROFILE:-0}; export SPARCFB_FPS
+SST_KEEN_AUDIO_RATE=${SST_KEEN_AUDIO_RATE:-22050}; export SST_KEEN_AUDIO_RATE
+SST_KEEN_AUDIO_BUFFER=${SST_KEEN_AUDIO_BUFFER:-4}; export SST_KEEN_AUDIO_BUFFER
+SPARCFB_NIBBLE=${SPARCFB_NIBBLE:-0}
+case "$SPARCFB_NIBBLE" in 0|1) ;; *) echo 'SPARCFB_NIBBLE must be 0 or 1' >&2; exit 1 ;; esac
+export SPARCFB_NIBBLE
+SPARCFB_SCALE=${SPARCFB_SCALE:-1}
+case "$SPARCFB_SCALE" in 1|2|3|4|5|6|7|8) ;; *) echo "Invalid SPARCFB_SCALE" >&2; exit 1 ;; esac
+export SPARCFB_SCALE
+# Private runtime libraries take precedence when present.
+LD_LIBRARY_PATH="$base/../lib:/opt/sst/lib:/usr/openwin/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"; export LD_LIBRARY_PATH
+SST_TCX_LIBRARY_PATH=$LD_LIBRARY_PATH; export SST_TCX_LIBRARY_PATH
+exec /opt/sst/bin/tcx-mode-run -- "$program" "$@"

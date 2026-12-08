@@ -1,0 +1,11 @@
+workload_profileable=no
+loop_heavy=yes
+threads_self_managed=no
+alias_clean=no
+alignment_clean=no
+strict_fp=no
+mp_candidate=no
+large_locality_sensitive=no
+vis_beneficial=no
+hot_paths=no
+expected_outputs=binary,data
