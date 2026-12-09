@@ -15,13 +15,15 @@ build_chocolate_keen() {
     rm -rf "$src" "$dest"
     tar xf "${SOURCES}/chocolate-keen-${VERSION}.tar.gz" -C "$WORK"
     patch -d "$src" -p1 < "$recipe/patches/sparc-tcx.patch" || return 1
+    patch -d "$src" -p1 < "$recipe/patches/xsun-surface-format.patch" || return 1
+    cp "$recipe/chocolate-keen_vga_fonts.h" "$src/rsrc/"
     # Avoid executing the target sdl2-config with host paths baked into it.
     local sdlconfig="$src/sdl2-cross-config"
     cat > "$sdlconfig" <<EOF
 #!/bin/sh
 case "\$1" in
 --cflags) echo '-I${SYSROOT}${PREFIX}/include/SDL2 -D_REENTRANT' ;;
---libs) echo '-L${SYSROOT}${PREFIX}/lib -lSDL2 -lsocket -lnsl -lposix4 -lm' ;;
+--libs) echo '-L${SYSROOT}${PREFIX}/lib -lSDL2 -lsolcompat -lsocket -lnsl -lposix4 -lm' ;;
 *) exit 1 ;;
 esac
 EOF
@@ -35,13 +37,22 @@ EOF
     mkdir -p "$dest${PREFIX}/bin" "$dest${PREFIX}/share/chocolate-keen" \
         "$dest${PREFIX}/libexec/chocolate-keen"
     cp chocolate-keen "$dest${PREFIX}/bin/chocolate-keen"
-    cp -R "$src/data/GAMEDATA" "$dest${PREFIX}/share/chocolate-keen/"
+    cp "$src/gpl-2.0.txt" "$dest${PREFIX}/share/chocolate-keen/"
+    cp "$recipe/COPYING.Unifont" "$dest${PREFIX}/share/chocolate-keen/"
     printf 'output=surface\nfullscreen=false\nemulatedgfx=ega\naudiorate=22050\nvsync=false\n' \
         > "$dest${PREFIX}/share/chocolate-keen/chocolate-keen.cfg"
     cp "$recipe/run-tcx-chocolate" "$dest${PREFIX}/libexec/chocolate-keen/"
     cat > "$dest${PREFIX}/bin/chocolate-keen-tcx" <<EOF
 #!/bin/ksh
-cd "${PREFIX}/share/chocolate-keen" || exit 1
+game_dir=\${SST_KEEN_WORKDIR:-\$HOME/.chocolate-keen}
+if [ ! -d "\$game_dir/GAMEDATA" ]; then
+    printf '%s\n' "Place your episode files in \$game_dir/GAMEDATA/KEEN1, KEEN2, or KEEN3." >&2
+    exit 1
+fi
+cd "\$game_dir" || exit 1
+if [ ! -f chocolate-keen.cfg ]; then
+    cp "${PREFIX}/share/chocolate-keen/chocolate-keen.cfg" chocolate-keen.cfg || exit 1
+fi
 exec "${PREFIX}/libexec/chocolate-keen/run-tcx-chocolate" "\$@"
 EOF
     cat > "$dest${PREFIX}/bin/keen1" <<EOF

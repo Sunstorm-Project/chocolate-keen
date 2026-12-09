@@ -1,0 +1,45 @@
+--- a/src/render/gfx.c
++++ b/src/render/gfx.c
+@@ -1019,15 +1019,29 @@
+ 			break;
+ 		}
+ #endif
+-		case OUTPUTSYS_SURFACE:
++		case OUTPUTSYS_SURFACE: {
++			SDL_Surface *frame = engine_screen.sdl.secondarySurface;
++			SDL_Surface *converted = NULL;
++#if SDL_VERSION_ATLEAST(2,0,0)
++			/* The SDL scaler requires identical formats. Xsun can supply an
++			   indexed window surface while the engine draws in RGB. */
++			if (frame->format->format != engine_screen.sdl.windowSurface->format->format) {
++				converted = SDL_ConvertSurface(frame, engine_screen.sdl.windowSurface->format, 0);
++				if (!converted) {
++					CVort_engine_cross_logMessage(CVORT_LOG_MSG_ERROR, "Window surface conversion failed: %s\n", SDL_GetError());
++					break;
++				}
++				frame = converted;
++			}
++#endif
+ 			if ((engine_screen.dims.clientRect.w != engine_screen.dims.viewportRect.w)
+ 			    || (engine_screen.dims.clientRect.h != engine_screen.dims.viewportRect.h)) {
+-				SDL_SoftStretch(engine_screen.sdl.secondarySurface,
++				SDL_SoftStretch(frame,
+ 				                &engine_screen.dims.clientRect,
+ 				                engine_screen.sdl.windowSurface,
+ 				                &engine_screen.dims.viewportRect);
+ 			} else {
+-				SDL_BlitSurface(engine_screen.sdl.secondarySurface,
++				SDL_BlitSurface(frame,
+ 				                &engine_screen.dims.clientRect,
+ 				                engine_screen.sdl.windowSurface,
+ 				                &engine_screen.dims.viewportRect);
+@@ -1037,7 +1051,9 @@
+ #else
+ 			SDL_Flip(engine_screen.sdl.windowSurface);
+ #endif
++			if (converted) SDL_FreeSurface(converted);
+ 			break;
++		}
+ 	}
+ 	engine_isFrameReadyToDisplay = false;
+ }
