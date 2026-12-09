@@ -16,14 +16,15 @@ build_chocolate_keen() {
     tar xf "${SOURCES}/chocolate-keen-${VERSION}.tar.gz" -C "$WORK"
     patch -d "$src" -p1 < "$recipe/patches/sparc-tcx.patch" || return 1
     patch -d "$src" -p1 < "$recipe/patches/xsun-surface-format.patch" || return 1
+    patch -d "$src" -p1 < "$recipe/patches/xsun-indexed-palette.patch" || return 1
     cp "$recipe/chocolate-keen_vga_fonts.h" "$src/rsrc/"
     # Avoid executing the target sdl2-config with host paths baked into it.
     local sdlconfig="$src/sdl2-cross-config"
     cat > "$sdlconfig" <<EOF
 #!/bin/sh
 case "\$1" in
---cflags) echo '-I${SYSROOT}${PREFIX}/include/SDL2 -D_REENTRANT' ;;
---libs) echo '-L${SYSROOT}${PREFIX}/lib -lSDL2 -lsolcompat -lsocket -lnsl -lposix4 -lm' ;;
+--cflags) echo '-I${SYSROOT}${PREFIX}/include/SDL2 -D_REENTRANT -isystem ${SYSROOT}/usr/openwin/include' ;;
+--libs) echo '-L${SYSROOT}${PREFIX}/lib -lSDL2 -L${SYSROOT}/usr/openwin/lib -R/usr/openwin/lib -lX11 -lsolcompat -lsocket -lnsl -lposix4 -lm' ;;
 *) exit 1 ;;
 esac
 EOF

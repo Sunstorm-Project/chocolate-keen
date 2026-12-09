@@ -1,0 +1,73 @@
+--- a/src/render/gfx.c
++++ b/src/render/gfx.c
+@@ -2,6 +2,9 @@
+ 
+ #include <assert.h>
+ #include "SDL.h"
++#if defined(__sun) && SDL_VERSION_ATLEAST(2,0,0)
++#include "SDL_syswm.h"
++#endif
+ #include "core/globals.h"
+ #include "episodes/episode1.h"
+ #include "episodes/episode2.h"
+@@ -1184,6 +1187,40 @@
+ #endif
+ }
+ 
++#if defined(__sun) && SDL_VERSION_ATLEAST(2,0,0)
++static void ck_sync_xsun_palette(SDL_Window *window, SDL_Surface *surface)
++{
++    SDL_SysWMinfo info;
++    XWindowAttributes attributes;
++    XColor native_colors[256];
++    SDL_Color colors[256];
++
++    if (!surface || surface->format->format != SDL_PIXELFORMAT_INDEX8)
++        return;
++    SDL_VERSION(&info.version);
++    if (!SDL_GetWindowWMInfo(window, &info) || info.subsystem != SDL_SYSWM_X11)
++        return;
++    Display *display = info.info.x11.display;
++    if (!XGetWindowAttributes(display, info.info.x11.window, &attributes) ||
++        attributes.depth != 8 || attributes.visual->class != DirectColor)
++        return;
++
++    /* DirectColor reports ramp entries per component. Each of the 256
++       packed pixel values has a color assembled from those ramps. */
++    for (int index = 0; index < 256; ++index)
++        native_colors[index].pixel = index;
++    XQueryColors(display, attributes.colormap, native_colors, 256);
++    for (int index = 0; index < 256; ++index) {
++        colors[index].r = native_colors[index].red >> 8;
++        colors[index].g = native_colors[index].green >> 8;
++        colors[index].b = native_colors[index].blue >> 8;
++        colors[index].a = SDL_ALPHA_OPAQUE;
++    }
++    if (SDL_SetPaletteColors(surface->format->palette, colors, 0, 256) < 0)
++        CVort_engine_cross_logMessage(CVORT_LOG_MSG_ERROR, "Couldn't synchronize Xsun palette: %s\n", SDL_GetError());
++}
++#endif
++
+ #if SDL_VERSION_ATLEAST(2,0,0)
+ void CVort_engine_handleWindowSideChange(void) {
+ 	/*************************
+@@ -1191,6 +1228,9 @@
+ 	*************************/
+ 	if (engine_gfx_effective_arguments.outputSystem == OUTPUTSYS_SURFACE) {
+ 		engine_screen.sdl.windowSurface = SDL_GetWindowSurface(engine_screen.sdl.window);
++#if defined(__sun)
++        ck_sync_xsun_palette(engine_screen.sdl.window, engine_screen.sdl.windowSurface);
++#endif
+ 		// Maybe a resized sub-window of some kind is used...
+ 		if (!engine_arguments.doForceCutFullScreen && engine_gfx_effective_arguments.isFullscreen) {
+ 			SDL_FillRect(engine_screen.sdl.windowSurface, NULL, SDL_MapRGB(engine_screen.sdl.windowSurface->format, 0, 0, 0));
+@@ -1855,6 +1895,9 @@
+ 		// the surface is required to obtain bytesPerPixel.
+ 		// In general it comes from SDL 1.2 style code, though.
+ 		engine_screen.sdl.windowSurface = SDL_GetWindowSurface(engine_screen.sdl.window);
++#if defined(__sun)
++        ck_sync_xsun_palette(engine_screen.sdl.window, engine_screen.sdl.windowSurface);
++#endif
+ 		if (!engine_screen.sdl.windowSurface) {
+ 			CVort_engine_cross_logMessage(CVORT_LOG_MSG_ERROR, "Couldn't retrieve window surface: %s\n", SDL_GetError());
+ 			CVort_engine_shutdownSDL();

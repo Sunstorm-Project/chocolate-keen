@@ -23,3 +23,6 @@ performance or cover other levels.
 - The alternate-root sparchw postinstall could not load its kernel module. The engine smoke test used the installed sparchw user-space files and bypassed the alternate-root dependency status check.
 - The engine started with SDL's dummy video backend. With locally supplied Keen 1 files, the engine opened a Chocolate Keen window on Xsun.
 - A direct XGetImage probe captured the Keen 1 window after eight seconds. The sampled frame was uniform dark blue, so the test establishes window creation only. Visible gameplay remains unverified.
+
+- A standalone SDL2 drawing control reproduced the blank frame on Xsun. SDL reported an INDEX8 window surface with 256 palette entries, yet mapped black and white to pixel index 0. Surface update returned success. A native xterm control displayed text in the same environment.
+- On Solaris 7 Xsun, a standalone control exercised the same SDL_GetWindowWMInfo, XGetWindowAttributes, XQueryColors, SDL_SetPaletteColors, and SDL_UpdateWindowSurface calls as the candidate patch. Black and white mapped to indices 0 and 255 and both appeared in the captured window. The control queried the SDL window colormap directly and did not replace it.
